@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Environment
+.env
+.env.*
+
+# Editor
+.vscode/
+.idea/
+
+# Runtime uploads/generated files
+uploaded_videos/
+captured/
+runs/
+analysis_results/
+*.log
+
+# Local notebooks/data if not needed in repo
+.DS_Store
