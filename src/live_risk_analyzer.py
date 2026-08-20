@@ -5,6 +5,7 @@ import joblib
 import math
 import os
 import re
+import gc
 from pathlib import Path
 
 from ultralytics import YOLO
@@ -20,9 +21,12 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 MODEL_PATH = BASE_DIR / "models" / "road_risk_model.pkl"
 ENCODER_PATH = BASE_DIR / "models" / "risk_label_encoder.pkl"
 YOLO_MODEL = BASE_DIR / "yolo26n.pt"
-
-CAPTURE_FOLDER = BASE_DIR / "captured"
+TEMP_ROOT = Path(os.getenv("TEMP_ROOT", "tmp"))
+CAPTURE_FOLDER = (BASE_DIR / TEMP_ROOT / "captured").resolve()
 PLATE_FOLDER = CAPTURE_FOLDER / "plates"
+
+MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "15"))
+FRAME_SAMPLE_STEP = max(1, int(os.getenv("FRAME_SAMPLE_STEP", "2")))
 
 CAPTURE_FOLDER.mkdir(parents=True, exist_ok=True)
 PLATE_FOLDER.mkdir(parents=True, exist_ok=True)
@@ -349,6 +353,8 @@ def analyze_video(video_path):
 
         fps = 30
 
+    max_frames = int(fps * MAX_VIDEO_SECONDS)
+    frame_skip = FRAME_SAMPLE_STEP
 
     history = {}
 
@@ -369,9 +375,13 @@ def analyze_video(video_path):
 
             break
 
-
         frame_number += 1
 
+        if frame_number > max_frames:
+            break
+
+        if frame_number % frame_skip != 0:
+            continue
 
         results = yolo.track(
 
@@ -597,7 +607,7 @@ def analyze_video(video_path):
 
 
     cap.release()
-
+    gc.collect()
 
     print(
         "\nVideo processing completed."
@@ -891,6 +901,8 @@ def analyze_video(video_path):
             "CRITICAL-RISK"
 
         ]:
+
+            # OCR is only triggered for severe risk levels to reduce memory and CPU load.
 
 
             if data["best_frame"] is not None:

@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import os
 import shutil
+import threading
 import uuid
 
 from src.live_risk_analyzer import analyze_video, load_models, get_model_status
@@ -12,6 +13,11 @@ from src.live_risk_analyzer import analyze_video, load_models, get_model_status
 APP_VERSION = "1.1.0"
 MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
 MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
+TEMP_ROOT = os.getenv("TEMP_ROOT", "tmp")
+TEMP_UPLOAD_FOLDER = os.path.join(TEMP_ROOT, "uploaded_videos")
+TEMP_CAPTURE_FOLDER = os.path.join(TEMP_ROOT, "captured")
+TEMP_PLATE_FOLDER = os.path.join(TEMP_CAPTURE_FOLDER, "plates")
+TEMP_LIFETIME_SECONDS = int(os.getenv("TEMP_LIFETIME_SECONDS", "1800"))
 
 CORS_ALLOW_ORIGIN_REGEX = os.getenv(
     "CORS_ALLOW_ORIGIN_REGEX",
@@ -66,19 +72,32 @@ app.add_middleware(
 
 
 # ==========================================
-# UPLOAD FOLDER
+# TEMP FILE STORAGE
 # ==========================================
 
-UPLOAD_FOLDER = "uploaded_videos"
+os.makedirs(TEMP_UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(TEMP_CAPTURE_FOLDER, exist_ok=True)
+os.makedirs(TEMP_PLATE_FOLDER, exist_ok=True)
 
 
-os.makedirs(
+def cleanup_temp_files(paths):
+    if not paths:
+        return
 
-    UPLOAD_FOLDER,
+    def _delete():
+        for path in paths:
+            try:
+                if path and os.path.exists(path):
+                    os.remove(path)
+            except Exception:
+                continue
 
-    exist_ok=True
+    timer = threading.Timer(TEMP_LIFETIME_SECONDS, _delete)
+    timer.daemon = True
+    timer.start()
 
-)
+
+UPLOAD_FOLDER = TEMP_UPLOAD_FOLDER
 
 
 # ==========================================
