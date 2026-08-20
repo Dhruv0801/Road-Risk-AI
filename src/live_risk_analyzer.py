@@ -5,6 +5,7 @@ import joblib
 import math
 import os
 import re
+from pathlib import Path
 
 from ultralytics import YOLO
 import easyocr
@@ -15,48 +16,65 @@ import easyocr
 # VIDEO ANALYZER
 # ==========================================
 
-MODEL_PATH = "models/road_risk_model.pkl"
-ENCODER_PATH = "models/risk_label_encoder.pkl"
-YOLO_MODEL = "yolo26n.pt"
+BASE_DIR = Path(__file__).resolve().parents[1]
+MODEL_PATH = BASE_DIR / "models" / "road_risk_model.pkl"
+ENCODER_PATH = BASE_DIR / "models" / "risk_label_encoder.pkl"
+YOLO_MODEL = BASE_DIR / "yolo26n.pt"
 
-CAPTURE_FOLDER = "captured"
-PLATE_FOLDER = "captured/plates"
+CAPTURE_FOLDER = BASE_DIR / "captured"
+PLATE_FOLDER = CAPTURE_FOLDER / "plates"
 
-os.makedirs(CAPTURE_FOLDER, exist_ok=True)
-os.makedirs(PLATE_FOLDER, exist_ok=True)
+CAPTURE_FOLDER.mkdir(parents=True, exist_ok=True)
+PLATE_FOLDER.mkdir(parents=True, exist_ok=True)
+
+risk_model = None
+label_encoder = None
+yolo = None
+reader = None
 
 
 # ==========================================
 # LOAD MODELS
 # ==========================================
 
-print("Loading Road Risk AI...")
 
-risk_model = joblib.load(MODEL_PATH)
-label_encoder = joblib.load(ENCODER_PATH)
+def load_models():
+    global risk_model, label_encoder, yolo, reader
 
-print("Risk model loaded.")
+    if risk_model is not None and label_encoder is not None and yolo is not None and reader is not None:
+        return {
+            "loaded": True,
+            "error": None,
+        }
+
+    print("Loading Road Risk AI...")
+
+    if not MODEL_PATH.exists() or not ENCODER_PATH.exists():
+        raise FileNotFoundError(f"Model files are missing. Expected {MODEL_PATH} and {ENCODER_PATH}")
+
+    risk_model = joblib.load(MODEL_PATH)
+    label_encoder = joblib.load(ENCODER_PATH)
+
+    print("Risk model loaded.")
+
+    print("Loading YOLO...")
+    yolo = YOLO(str(YOLO_MODEL))
+    print("YOLO loaded.")
+
+    print("Loading EasyOCR...")
+    reader = easyocr.Reader(["en"], gpu=False)
+    print("EasyOCR loaded.")
+
+    return {
+        "loaded": True,
+        "error": None,
+    }
 
 
-print("Loading YOLO...")
-
-yolo = YOLO(YOLO_MODEL)
-
-print("YOLO loaded.")
-
-
-# ==========================================
-# LOAD OCR
-# ==========================================
-
-print("Loading EasyOCR...")
-
-reader = easyocr.Reader(
-    ["en"],
-    gpu=False
-)
-
-print("EasyOCR loaded.")
+def get_model_status():
+    if risk_model is None or label_encoder is None or yolo is None or reader is None:
+        return {"loaded": False, "error": "Models not loaded yet"}
+    return {"loaded": True, "error": None}
 
 
 # ==========================================
@@ -295,6 +313,7 @@ def explain_behavior(
 # ==========================================
 
 def analyze_video(video_path):
+    load_models()
 
     print(
         "\n=========================================="

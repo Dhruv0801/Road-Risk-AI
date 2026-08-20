@@ -1,12 +1,17 @@
-from fastapi import FastAPI, UploadFile, File
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 import os
 import shutil
 import uuid
 
-from src.live_risk_analyzer import analyze_video
+from src.live_risk_analyzer import analyze_video, load_models, get_model_status
 
+
+APP_VERSION = "1.1.0"
+MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
+MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
 CORS_ALLOW_ORIGIN_REGEX = os.getenv(
     "CORS_ALLOW_ORIGIN_REGEX",
@@ -18,15 +23,26 @@ CORS_ALLOW_ORIGIN_REGEX = os.getenv(
 # DABAS LABS - ROAD RISK AI
 # ==========================================
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        load_models()
+        status = get_model_status()
+        app.state.model_status = status
+        app.state.models_loaded = status["loaded"]
+        app.state.model_error = status["error"]
+    except Exception as exc:
+        app.state.model_status = {"loaded": False, "error": str(exc)}
+        app.state.models_loaded = False
+        app.state.model_error = str(exc)
+    yield
+
+
 app = FastAPI(
-
     title="Dabas Labs Road Risk AI",
-
-    description=
-        "AI-powered road risk video analysis",
-
-    version="1.0"
-
+    description="AI-powered road risk video analysis",
+    version=APP_VERSION,
+    lifespan=lifespan,
 )
 
 
@@ -73,25 +89,21 @@ os.makedirs(
 def home():
 
     return {
-
-        "status":
-            "online",
-
-        "service":
-            "Dabas Labs Road Risk AI",
-
-        "version":
-            "1.0"
-
+        "status": "online",
+        "service": "Dabas Labs Road Risk AI",
+        "version": APP_VERSION,
+        "models_loaded": getattr(app.state, "models_loaded", False),
     }
 
 
 @app.get("/health")
 def health():
     return {
-        "status": "ok",
+        "status": "ok" if getattr(app.state, "models_loaded", False) else "degraded",
         "service": "Dabas Labs Road Risk AI",
-        "models_loaded": True,
+        "version": APP_VERSION,
+        "models_loaded": getattr(app.state, "models_loaded", False),
+        "error": getattr(app.state, "model_error", None),
     }
 
 
@@ -101,161 +113,44 @@ def health():
 
 @app.post("/analyze-video")
 async def analyze_uploaded_video(
-
     video: UploadFile = File(...)
-
 ):
-
-
-    # --------------------------------------
-    # Allowed formats
-    # --------------------------------------
-
-    allowed_extensions = [
-
-        ".mp4",
-
-        ".avi",
-
-        ".mov",
-
-        ".mkv"
-
-    ]
-
-
-    extension = os.path.splitext(
-
-        video.filename
-
-    )[1].lower()
-
+    allowed_extensions = [".mp4", ".avi", ".mov", ".mkv"]
+    extension = os.path.splitext(video.filename or "")[1].lower()
 
     if extension not in allowed_extensions:
+        raise HTTPException(status_code=400, detail="Unsupported video format")
 
-        return {
-
-            "status":
-                "error",
-
-            "message":
-                "Unsupported video format"
-
-        }
-
-
-    # --------------------------------------
-    # Unique filename
-    # --------------------------------------
-
-    file_id = str(
-        uuid.uuid4()
-    )
-
-
-    filename = (
-
-        file_id
-
-        +
-
-        extension
-
-    )
-
-
-    video_path = os.path.join(
-
-        UPLOAD_FOLDER,
-
-        filename
-
-    )
-
-
-    # --------------------------------------
-    # Save video
-    # --------------------------------------
-
-    with open(
-
-        video_path,
-
-        "wb"
-
-    ) as buffer:
-
-        shutil.copyfileobj(
-
-            video.file,
-
-            buffer
-
+    if video.size and video.size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds {MAX_FILE_SIZE_MB}MB limit",
         )
 
-
-    print(
-        "\n================================"
-    )
-
-    print(
-        "VIDEO RECEIVED"
-    )
-
-    print(
-        "================================"
-    )
-
-    print(
-        "File:",
-        video.filename
-    )
-
-
-    # --------------------------------------
-    # RUN AI
-    # --------------------------------------
+    file_id = str(uuid.uuid4())
+    filename = file_id + extension
+    video_path = os.path.join(UPLOAD_FOLDER, filename)
 
     try:
+        with open(video_path, "wb") as buffer:
+            shutil.copyfileobj(video.file, buffer)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not save uploaded video: {str(exc)}")
 
-        analysis = analyze_video(
+    print("\n================================")
+    print("VIDEO RECEIVED")
+    print("================================")
+    print("File:", video.filename)
 
-            video_path
-
-        )
-
+    try:
+        analysis = analyze_video(video_path)
     except Exception as error:
-
-        print(
-            "AI ERROR:",
-            error
-        )
-
-
-        return {
-
-            "status":
-                "error",
-
-            "message":
-                str(error)
-
-        }
-
-
-    # --------------------------------------
-    # RETURN RESULTS
-    # --------------------------------------
+        print("AI ERROR:", error)
+        raise HTTPException(status_code=500, detail=str(error))
 
     return {
-
-        "status":
-            "completed",
-
-        "filename":
-            video.filename,
-
-        "analysis":
-            analysis
-
+        "status": "completed",
+        "filename": video.filename,
+        "analysis": analysis,
+        "version": APP_VERSION,
     }
